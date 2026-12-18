@@ -21,6 +21,9 @@ import { buildApiRateLimiter } from "./auth/apiRateLimiter.js";
 import { loadApiKeyStore } from "./auth/apiKeyStore.js";
 // Issue #1751 — Multi-Region API Availability: start the health-check loop
 import { regionHealthChecker } from "./http/crossRegionReplication.js";
+// Issue #2297 — deliver indexed loan events to webhook subscribers.
+import { dispatchEventToSubscribers } from "./http/webhookRoutes.js";
+import { createIndexedEventDispatcher } from "./webhooks/eventDispatch.js";
 
 export function buildBus(redisUrl: string | undefined): PubSubBus {
   if (redisUrl) return new RedisBus(redisUrl);
@@ -53,6 +56,12 @@ async function main(): Promise<void> {
     leaderLockTtlMs: config.leaderLockTtlMs,
     costAllocation: config.costAllocation,
     partitionGuard: config.partitionGuard,
+    // Issue #2297: the leader dispatches each new loan event to subscribed webhooks.
+    onIndexedEvent: createIndexedEventDispatcher({
+      dispatch: (event, data) => dispatchEventToSubscribers(event, data),
+      onError: (error, event) =>
+        logger.error("webhook dispatch failed", { event, error: error instanceof Error ? error.message : String(error) }),
+    }),
   });
 
   const httpServer = createServer((req, res) => {
