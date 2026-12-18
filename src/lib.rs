@@ -137,6 +137,8 @@ mod community_treasury_overflow_test;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod flash_loan;
+#[cfg(test)]
 mod fuzz_stake_testing;
 #[cfg(test)]
 mod circuit_breaker_insurance_integration_test;
@@ -144,6 +146,8 @@ mod circuit_breaker_insurance_integration_test;
 mod rbac_enforcement_test;
 #[cfg(test)]
 mod admin_empty_signer_test;
+#[cfg(test)]
+mod admin_compensation_test;
 #[cfg(test)]
 mod cooldown_bypass_expiry_test;
 #[cfg(test)]
