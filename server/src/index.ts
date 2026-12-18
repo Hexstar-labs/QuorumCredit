@@ -7,6 +7,7 @@ import type { PubSubBus } from "./pubsub/PubSubBus.js";
 import { RelayBus } from "./pubsub/RelayBus.js";
 import { startRelayServer, type RelayServerHandle } from "./pubsub/relayServer.js";
 import type { RelayConfig } from "./config.js";
+import { quorumPolicyStore } from "./quorum/quorumPolicy.js";
 import { EventStore } from "./bridge/eventStore.js";
 import { Bridge } from "./bridge/bridge.js";
 import { attachLoanSocketServer } from "./ws/loanSocketServer.js";
@@ -66,6 +67,8 @@ async function main(): Promise<void> {
   insuranceMarketplace.initializeDefaults();
 
   const config = loadConfig();
+  // Issue #2299: attestor assignment is checked against this policy.
+  quorumPolicyStore.setAssignmentPolicy(config.quorumAssignmentPolicy);
   const relayServer = await startConfiguredRelay(config.relay);
   // A relay client is used only when Redis is not configured: REDIS_URL takes precedence.
   const relayClient =

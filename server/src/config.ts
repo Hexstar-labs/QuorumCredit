@@ -1,3 +1,9 @@
+import {
+  DEFAULT_ASSIGNMENT_POLICY,
+  validateAssignmentPolicy,
+  type AssignmentPolicy,
+} from "./quorum/quorumPolicy.js";
+
 export interface ServerConfig {
   port: number;
   redisUrl: string | undefined;
@@ -52,6 +58,8 @@ export interface ServerConfig {
    * not authenticated: intended for trusted private networks, dev and tests. See server/README.md.
    */
   relay: RelayConfig;
+  /** Quorum rules applied to every attestor assignment (#2299). */
+  quorumAssignmentPolicy: AssignmentPolicy;
   /** Soroban RPC configuration for recurring payment execution (issue #1362). */
   sorobanRpc: {
     url: string | undefined;
@@ -74,6 +82,18 @@ function envPort(name: string, env: NodeJS.ProcessEnv): number | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : undefined;
+}
+
+/** Quorum rules for attestor assignment (#2299). Validated when the config loads. */
+function loadAssignmentPolicy(env: NodeJS.ProcessEnv): AssignmentPolicy {
+  const minMembersRaw = env.QUORUM_MIN_ASSIGNMENT_MEMBERS;
+  const minScoreRaw = env.QUORUM_MIN_ASSIGNMENT_SCORE;
+  const policy: AssignmentPolicy = {
+    minMembers: minMembersRaw?.trim() ? Number(minMembersRaw) : DEFAULT_ASSIGNMENT_POLICY.minMembers,
+    minScore: minScoreRaw?.trim() ? Number(minScoreRaw) : DEFAULT_ASSIGNMENT_POLICY.minScore,
+  };
+  validateAssignmentPolicy(policy);
+  return policy;
 }
 
 export interface RelayConfig {
@@ -199,6 +219,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       idleTimeoutMs: envInt("WS_IDLE_TIMEOUT_MS", 60_000),
     },
     relay: loadRelayConfig(env),
+    quorumAssignmentPolicy: loadAssignmentPolicy(env),
     sorobanRpc: {
       url: env.SOROBAN_RPC_URL,
       contractId: env.QUORUM_CREDIT_CONTRACT_ID,
