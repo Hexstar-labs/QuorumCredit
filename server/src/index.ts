@@ -4,6 +4,9 @@ import { loadConfig } from "./config.js";
 import { LocalBus } from "./pubsub/LocalBus.js";
 import { RedisBus } from "./pubsub/RedisBus.js";
 import type { PubSubBus } from "./pubsub/PubSubBus.js";
+import { RelayBus } from "./pubsub/RelayBus.js";
+import { startRelayServer, type RelayServerHandle } from "./pubsub/relayServer.js";
+import type { RelayConfig } from "./config.js";
 import { EventStore } from "./bridge/eventStore.js";
 import { Bridge } from "./bridge/bridge.js";
 import { attachLoanSocketServer } from "./ws/loanSocketServer.js";
@@ -25,8 +28,17 @@ import { regionHealthChecker } from "./http/crossRegionReplication.js";
 import { dispatchEventToSubscribers } from "./http/webhookRoutes.js";
 import { createIndexedEventDispatcher } from "./webhooks/eventDispatch.js";
 
-export function buildBus(redisUrl: string | undefined): PubSubBus {
+/**
+ * Chooses the pub/sub backend: Redis when REDIS_URL is set; otherwise the relay when this
+ * instance is configured to use one (#2298); otherwise an in-process bus, which is not
+ * multi-instance-safe.
+ */
+export function buildBus(
+  redisUrl: string | undefined,
+  relay?: { host: string; port: number }
+): PubSubBus {
   if (redisUrl) return new RedisBus(redisUrl);
+  if (relay) return new RelayBus(relay.host, relay.port);
   console.warn(
     "[quorum-credit-broadcast-server] REDIS_URL not set — using an in-process pub/sub bus. " +
       "This is NOT multi-instance-safe and must not be used with more than one replica in production."
@@ -34,12 +46,33 @@ export function buildBus(redisUrl: string | undefined): PubSubBus {
   return new LocalBus();
 }
 
+/**
+ * Starts the relay server when RELAY_SERVER_PORT is configured (#2298). Returns `undefined`
+ * when it is not configured.
+ */
+export async function startConfiguredRelay(relay: RelayConfig): Promise<RelayServerHandle | undefined> {
+  if (relay.serverPort === undefined) return undefined;
+  const handle = await startRelayServer(relay.serverPort, relay.serverHost);
+  logger.warn("relay server listening", {
+    host: relay.serverHost,
+    port: handle.port,
+    note: "unauthenticated test/dev relay; not a replacement for Redis",
+  });
+  return handle;
+}
+
 async function main(): Promise<void> {
   // Issue #1174: Initialize insurance marketplace with default providers and products
   insuranceMarketplace.initializeDefaults();
 
   const config = loadConfig();
-  const bus = buildBus(config.redisUrl);
+  const relayServer = await startConfiguredRelay(config.relay);
+  // A relay client is used only when Redis is not configured: REDIS_URL takes precedence.
+  const relayClient =
+    !config.redisUrl && config.relay.clientPort !== undefined
+      ? { host: config.relay.clientHost, port: config.relay.clientPort }
+      : undefined;
+  const bus = buildBus(config.redisUrl, relayClient);
   const store = new EventStore(config.indexerDbPath);
   const revocationStore = buildRevocationStore(config.redisUrl);
   const apiRateLimiter = buildApiRateLimiter(config.redisUrl, config.apiRateLimits);
@@ -141,6 +174,7 @@ async function main(): Promise<void> {
     regionHealthChecker.stop(); // Issue #1751
     httpServer.close();
     await bus.close();
+    await relayServer?.close();
     await revocationStore.close();
     await apiRateLimiter.close();
     await rpcClient.close();
